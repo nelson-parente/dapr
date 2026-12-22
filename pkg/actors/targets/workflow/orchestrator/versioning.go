@@ -164,8 +164,11 @@ func compactPatches(rs *backend.WorkflowRuntimeState) {
 					}
 				}
 
-				if len(newPatches) > 0 {
-					os.Version = &protos.WorkflowVersion{Patches: newPatches}
+				// Only patches are compacted. The name must stay: the worker
+				// reads it on replay to run the version the instance started
+				// on, and runs the latest version when there is none.
+				if len(newPatches) > 0 || v.Name != nil {
+					os.Version = &protos.WorkflowVersion{Name: v.Name, Patches: newPatches}
 				} else {
 					os.Version = nil
 				}
