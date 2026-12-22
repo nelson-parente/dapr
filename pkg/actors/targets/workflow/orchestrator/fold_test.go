@@ -337,13 +337,14 @@ func Test_workflowPayloadOversize_includesFoldedBytes(t *testing.T) {
 	h.primeRunning(t, instanceID, 7)
 	h.orch.maxRequestBodySize = 2048
 
-	_, _, oversize := h.orch.workflowPayloadOversize(t.Context(), h.orch.state, nil, "wf")
+	_, _, size, oversize := h.orch.workflowPayloadOversize(t.Context(), h.orch.state, nil, "wf")
 	require.False(t, oversize, "the primed state alone is well under the threshold")
 
 	big := taskCompletedEvent(7)
 	big.GetTaskCompleted().Result = wrapperspb.String(strings.Repeat("x", 4096))
-	_, _, oversize = h.orch.workflowPayloadOversize(t.Context(), h.orch.state, []*backend.HistoryEvent{big}, "wf")
+	_, _, foldedSize, oversize := h.orch.workflowPayloadOversize(t.Context(), h.orch.state, []*backend.HistoryEvent{big}, "wf")
 	assert.True(t, oversize, "folded completions must count toward the stall threshold")
+	assert.Greater(t, foldedSize, size+4096, "folded completions must count toward the payload size")
 }
 
 // The fast-path entry shares one admission decision with the inbox path:

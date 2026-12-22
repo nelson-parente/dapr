@@ -188,7 +188,8 @@ func (o *orchestrator) runWorkflow(ctx context.Context, reminder *actorapi.Remin
 	started := o.getExecutionStartedEvent(state)
 	workflowName := started.GetName()
 	wi.Properties[todo.TurnPriorityProperty] = o.turnPriority(started)
-	if done, committed, perr := o.guardPayloadSize(ctx, state, rs, folded, workflowName); done {
+	payloadSize, done, committed, perr := o.guardPayloadSize(ctx, state, rs, folded, workflowName)
+	if done {
 		foldedCommitted = committed
 		return todo.RunCompletedFalse, perr
 	}
@@ -351,7 +352,7 @@ func (o *orchestrator) runWorkflow(ctx context.Context, reminder *actorapi.Remin
 				// rstate. Drop the cache so the retry reloads from the store.
 				o.invalidateCachedState()
 			}
-			return todo.RunCompletedFalse, wferrors.NewRecoverable(todo.ErrExecutionAborted)
+			return todo.RunCompletedFalse, wferrors.NewRecoverable(executionAbortedError(payloadSize))
 		}
 	}
 	rs = wi.State
@@ -816,12 +817,13 @@ func (o *orchestrator) savePartialDispatch(ctx context.Context, state *wfengines
 
 // guardPayloadSize stalls a turn whose merged payload exceeds the limit,
 // persisting taken completions first so the stall stays recoverable. The
-// second return says whether they were committed, which the caller's
-// deferred ack or nack depends on.
-func (o *orchestrator) guardPayloadSize(ctx context.Context, state *wfenginestate.State, rs *backend.WorkflowRuntimeState, folded []*foldEntry, workflowName string) (bool, bool, error) {
-	reason, description, oversize := o.workflowPayloadOversize(ctx, state, foldedEvents(folded), workflowName)
+// first return is the measured payload size. The third return says whether
+// the completions were committed, which the caller's deferred ack or nack
+// depends on.
+func (o *orchestrator) guardPayloadSize(ctx context.Context, state *wfenginestate.State, rs *backend.WorkflowRuntimeState, folded []*foldEntry, workflowName string) (int, bool, bool, error) {
+	reason, description, size, oversize := o.workflowPayloadOversize(ctx, state, foldedEvents(folded), workflowName)
 	if !oversize {
-		return false, false, nil
+		return size, false, false, nil
 	}
 	var committed bool
 	// Persist taken completions into the durable inbox before stalling:
@@ -836,14 +838,14 @@ func (o *orchestrator) guardPayloadSize(ctx context.Context, state *wfenginestat
 			state.AddToInbox(f.event)
 		}
 		if serr := o.signAndSaveState(ctx, state); serr != nil {
-			return true, false, serr
+			return size, true, false, serr
 		}
 		if jerr := o.ensureJanitor(ctx, state); jerr != nil {
-			return true, false, jerr
+			return size, true, false, jerr
 		}
 		committed = true
 	}
-	return true, committed, o.stallWorkflow(ctx, state, rs, nil, reason, description)
+	return size, true, committed, o.stallWorkflow(ctx, state, rs, nil, reason, description)
 }
 
 // executionStatusForRuntimeStatus maps a terminal workflow runtime status to
