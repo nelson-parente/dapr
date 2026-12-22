@@ -1,0 +1,115 @@
+diff --git a/tests/integration/framework/cert/skew.go b/tests/integration/framework/cert/skew.go
+new file mode 100644
+index 0000000..56bb011
+--- /dev/null
++++ b/tests/integration/framework/cert/skew.go
+@@ -0,0 +1,35 @@
++/*
++Copyright 2026 The Dapr Authors
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++    http://www.apache.org/licenses/LICENSE-2.0
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package cert
++
++import (
++	"context"
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++)
++
++// AssertSkewECDSAP384ServingCert asserts that the TLS server at addr presents
++// a leaf certificate whose public key is an ECDSA P-384 key, the default
++// workload key algorithm of the master binaries.
++func AssertSkewECDSAP384ServingCert(t *testing.T, ctx context.Context, addr string) {
++	t.Helper()
++	cert := CaptureServingCert(t, ctx, addr)
++	key, ok := cert.PublicKey.(*ecdsa.PublicKey)
++	if assert.True(t, ok, "%s serving cert public key should be *ecdsa.PublicKey, got %T", addr, cert.PublicKey) {
++		assert.Equal(t, elliptic.P384(), key.Curve, "%s serving cert curve", addr)
++	}
++}
+diff --git a/tests/integration/suite/placement/servingcerted.go b/tests/integration/suite/placement/servingcerted.go
+index 0a7fb8c..89ce93a 100644
+--- a/tests/integration/suite/placement/servingcerted.go
++++ b/tests/integration/suite/placement/servingcerted.go
+@@ -25,7 +25,19 @@ import (
+ )
+ 
+ func init() {
+-	suite.Register(new(servingcerted))
++	suite.Register(new(servingcertecdsa))
++}
++
++// servingcertecdsa is servingcerted for a master server, which serves an ECDSA
++// P-384 certificate by default.
++type servingcertecdsa struct {
++	servingcerted
++}
++
++func (s *servingcertecdsa) Run(t *testing.T, ctx context.Context) {
++	s.sentry.WaitUntilRunning(t, ctx)
++	s.placement.WaitUntilRunning(t, ctx)
++	cert.AssertSkewECDSAP384ServingCert(t, ctx, s.placement.Address())
+ }
+ 
+ type servingcerted struct {
+diff --git a/tests/integration/suite/scheduler/servingcerted.go b/tests/integration/suite/scheduler/servingcerted.go
+index 64dd847..e9e235e 100644
+--- a/tests/integration/suite/scheduler/servingcerted.go
++++ b/tests/integration/suite/scheduler/servingcerted.go
+@@ -25,7 +25,19 @@ import (
+ )
+ 
+ func init() {
+-	suite.Register(new(servingcerted))
++	suite.Register(new(servingcertecdsa))
++}
++
++// servingcertecdsa is servingcerted for a master server, which serves an ECDSA
++// P-384 certificate by default.
++type servingcertecdsa struct {
++	servingcerted
++}
++
++func (s *servingcertecdsa) Run(t *testing.T, ctx context.Context) {
++	s.sentry.WaitUntilRunning(t, ctx)
++	s.scheduler.WaitUntilRunning(t, ctx)
++	cert.AssertSkewECDSAP384ServingCert(t, ctx, s.scheduler.Address())
+ }
+ 
+ type servingcerted struct {
+diff --git a/tests/integration/suite/sentry/servingcerted.go b/tests/integration/suite/sentry/servingcerted.go
+index add7a64..a7fe0e5 100644
+--- a/tests/integration/suite/sentry/servingcerted.go
++++ b/tests/integration/suite/sentry/servingcerted.go
+@@ -25,7 +25,18 @@ import (
+ )
+ 
+ func init() {
+-	suite.Register(new(servingcerted))
++	suite.Register(new(servingcertecdsa))
++}
++
++// servingcertecdsa is servingcerted for a master server, which serves an ECDSA
++// P-384 certificate by default.
++type servingcertecdsa struct {
++	servingcerted
++}
++
++func (s *servingcertecdsa) Run(t *testing.T, ctx context.Context) {
++	s.sentry.WaitUntilRunning(t, ctx)
++	cert.AssertSkewECDSAP384ServingCert(t, ctx, "localhost:"+strconv.Itoa(s.sentry.Port()))
+ }
+ 
+ type servingcerted struct {
