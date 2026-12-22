@@ -34,6 +34,10 @@ import (
 const (
 	appName      = "actorinvocationapp"      // App name in Dapr.
 	callActorURL = "%s/test/callActorMethod" // URL to force Actor registration
+
+	// actorReadyTimeout must be longer than utils.DefaultProbeTimeout. If not,
+	// one request that gets no answer uses the whole wait.
+	actorReadyTimeout = 2 * utils.DefaultProbeTimeout
 )
 
 type actorCallRequest struct {
@@ -122,7 +126,7 @@ func TestActorInvocation(t *testing.T) {
 			_, status, err := utils.HTTPPostWithStatus(fmt.Sprintf(callActorURL, firstActorURL), body)
 			assert.NoError(t, err)
 			assert.Equal(t, 200, status)
-		}, 15*time.Second, 200*time.Millisecond)
+		}, actorReadyTimeout, 200*time.Millisecond)
 
 		body, _ = json.Marshal(actorCallRequest{
 			ActorType: "actor2",
@@ -134,7 +138,7 @@ func TestActorInvocation(t *testing.T) {
 			_, status, err := utils.HTTPPostWithStatus(fmt.Sprintf(callActorURL, secondActorURL), body)
 			assert.NoError(t, err)
 			assert.Equal(t, 200, status)
-		}, 15*time.Second, 200*time.Millisecond)
+		}, actorReadyTimeout, 200*time.Millisecond)
 	})
 
 	// Validates special error handling for actors is working in runtime (.NET SDK case).

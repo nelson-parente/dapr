@@ -16,7 +16,9 @@ package utils
 import (
 	"bytes"
 	"crypto/tls"
+	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -24,6 +26,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/http2"
@@ -37,9 +40,19 @@ const (
 	// block all subsequent requests.
 	DefaultProbeTimeout = 30 * time.Second
 
-	// maxReusedConnAttempts is how many times doRequest sends a request that
-	// keeps failing on a pooled connection.
-	maxReusedConnAttempts = 3
+	// maxRequestAttempts is how many times doRequest sends a request that keeps
+	// failing on a pooled connection or with a connection reset.
+	maxRequestAttempts = 5
+
+	// resetRetryDelay is how long doRequest waits after a connection reset.
+	resetRetryDelay = time.Second
+
+	// idleConnTimeout is how long an unused connection stays in the pool. The
+	// load balancer in front of the test apps can drop the packets of a
+	// connection that was idle while a test slept, without closing it, and the
+	// next request on it then hangs until DefaultProbeTimeout. It must be
+	// shorter than the sleeps in the tests, which are mostly 5 s or longer.
+	idleConnTimeout = 2 * time.Second
 )
 
 var httpClient *http.Client
@@ -79,6 +92,7 @@ func NewHTTPClient(allowHTTP2 bool) *http.Client {
 		Transport: &http.Transport{
 			MaxIdleConns:        2,
 			MaxIdleConnsPerHost: 1,
+			IdleConnTimeout:     idleConnTimeout,
 		},
 		// disable test app client auto redirect handle
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -188,7 +202,9 @@ func HTTPGetRawNTimes(url string, n int) (*http.Response, error) {
 
 // HTTPGetRaw is a helper to make GET request call to url.
 func HTTPGetRaw(url string) (*http.Response, error) {
-	return httpClient.Get(SanitizeHTTPURL(url))
+	return doRequest(func() (*http.Request, error) {
+		return http.NewRequest(http.MethodGet, SanitizeHTTPURL(url), nil)
+	})
 }
 
 func HTTPGetRawWithHeaders(url string, header http.Header) (*http.Response, error) {
@@ -202,18 +218,20 @@ func HTTPGetRawWithHeaders(url string, header http.Header) (*http.Response, erro
 	return httpClient.Do(req)
 }
 
-// doRequest sends the request built by newReq. When the request fails on a
-// pooled connection, it is sent again, up to maxReusedConnAttempts times. The
-// load balancer in front of the test apps resets pooled connections whose
-// backend pod has gone away, and net/http only resends GET-like requests.
+// doRequest sends the request built by newReq, up to maxRequestAttempts times.
+// It sends the request again in two cases:
+//   - It failed on a pooled connection. The load balancer in front of the test
+//     apps resets pooled connections whose backend pod has gone away, and
+//     net/http only resends GET-like requests.
+//   - The connection was reset, new or pooled. For some seconds after a load
+//     balancer gets its address, it can reset new connections before the
+//     request reaches the app, even when an earlier request succeeded.
+//
+// A reset does not prove that the app did not get the request, so the app can
+// get it twice.
 func doRequest(newReq func() (*http.Request, error)) (*http.Response, error) {
-	var (
-		resp *http.Response
-		err  error
-	)
-	for range maxReusedConnAttempts {
-		var req *http.Request
-		req, err = newReq()
+	for attempt := 1; ; attempt++ {
+		req, err := newReq()
 		if err != nil {
 			return nil, err
 		}
@@ -222,21 +240,35 @@ func doRequest(newReq func() (*http.Request, error)) (*http.Response, error) {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 			GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
 		}))
-		resp, err = httpClient.Do(req)
-		if err == nil || !reused.Load() {
+		resp, err := httpClient.Do(req)
+		reset := isConnReset(err)
+		if err == nil || attempt == maxRequestAttempts || (!reused.Load() && !reset) {
 			return resp, err
 		}
+		log.Printf("%s %s failed on attempt %d, sending it again: %s", req.Method, req.URL, attempt, err)
+		if reset {
+			time.Sleep(resetRetryDelay)
+		}
 	}
-	return resp, err
 }
 
-func newPostRequest(url string, data []byte) func() (*http.Request, error) {
+// isConnReset returns true if the peer reset the connection. While net/http
+// still writes the request body, a reset can also show as EPIPE (a write after
+// the reset) or as net.ErrClosed (net/http read the reset first and closed the
+// connection).
+func isConnReset(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, net.ErrClosed)
+}
+
+func newPostRequest(url string, contentType string, data []byte) func() (*http.Request, error) {
 	return func() (*http.Request, error) {
 		req, err := http.NewRequest(http.MethodPost, SanitizeHTTPURL(url), bytes.NewReader(data))
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 		return req, nil
 	}
 }
@@ -247,9 +279,15 @@ func newDeleteRequest(url string) func() (*http.Request, error) {
 	}
 }
 
+// HTTPPostRaw is a helper to make POST request call to url, with the given
+// content type. The caller must close the response body.
+func HTTPPostRaw(url string, contentType string, data []byte) (*http.Response, error) {
+	return doRequest(newPostRequest(url, contentType, data))
+}
+
 // HTTPPost is a helper to make POST request call to url.
 func HTTPPost(url string, data []byte) ([]byte, error) {
-	resp, err := doRequest(newPostRequest(url, data))
+	resp, err := doRequest(newPostRequest(url, "application/json", data))
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +316,7 @@ func HTTPPatch(url string, data []byte) ([]byte, error) {
 
 // HTTPPostWithStatus is a helper to make POST request call to url.
 func HTTPPostWithStatus(url string, data []byte) ([]byte, int, error) {
-	resp, err := doRequest(newPostRequest(url, data))
+	resp, err := doRequest(newPostRequest(url, "application/json", data))
 	if err != nil {
 		// From the Do method for the client.Post
 		// An error is returned if caused by client policy (such as

@@ -140,7 +140,7 @@ func TestCrypto(t *testing.T) {
 			t.Run("encrypt", func(t *testing.T) {
 				// Encrypt the file and store the result in-memory
 				u := fmt.Sprintf("http://%s/test/%s/%s/encrypt?key=rsakey&alg=RSA", appExternalURL, protocol, component)
-				res, err := httpClient.Post(utils.SanitizeHTTPURL(u), "", bytes.NewReader(testFileData))
+				res, err := utils.HTTPPostRaw(u, "", testFileData)
 				require.NoError(t, err)
 				defer res.Body.Close()
 				require.Equal(t, http.StatusOK, res.StatusCode)
@@ -156,7 +156,7 @@ func TestCrypto(t *testing.T) {
 			t.Run("decrypt", func(t *testing.T) {
 				// Decrypt the encrypted file
 				u := fmt.Sprintf("http://%s/test/%s/%s/decrypt", appExternalURL, protocol, component)
-				res, err := httpClient.Post(utils.SanitizeHTTPURL(u), "", bytes.NewReader(encFile))
+				res, err := utils.HTTPPostRaw(u, "", encFile)
 				require.NoError(t, err)
 				defer res.Body.Close()
 				require.Equal(t, http.StatusOK, res.StatusCode)
@@ -213,7 +213,7 @@ func TestSubtleCrypto(t *testing.T) {
 					require.NoError(t, err)
 
 					u := fmt.Sprintf("http://%s/test/subtle/%s/%s", appExternalURL, protocol, method)
-					res, err := httpClient.Post(utils.SanitizeHTTPURL(u), "", bytes.NewReader(reqBody))
+					res, err := utils.HTTPPostRaw(u, "", reqBody)
 					require.NoError(t, err)
 					defer res.Body.Close()
 					require.Equal(t, http.StatusOK, res.StatusCode)
@@ -542,7 +542,7 @@ func skipIfCryptoComponentUnavailable(t *testing.T, appExternalURL, protocol, co
 	}
 
 	u := fmt.Sprintf("http://%s/test/%s/%s/encrypt?key=rsakey&alg=RSA", appExternalURL, protocol, component)
-	res, err := httpClient.Post(utils.SanitizeHTTPURL(u), "", bytes.NewReader(probeData))
+	res, err := utils.HTTPPostRaw(u, "", probeData)
 	// A transport / DNS error here means the cryptoapp itself is unhealthy,
 	// not that the external provider is missing credentials. Fail loudly so
 	// real regressions are not masked.
