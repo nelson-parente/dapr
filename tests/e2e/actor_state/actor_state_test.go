@@ -171,7 +171,9 @@ func TestActorState(t *testing.T) {
 			require.NotEmpty(t, ttlExpireTimeStr)
 			ttlExpireTime, err := time.Parse(time.RFC3339, ttlExpireTimeStr)
 			require.NoError(t, err)
-			assert.InDelta(t, 3, ttlExpireTime.Sub(now).Seconds(), 1)
+			// ttlExpireTime has no fraction of a second, so it can be up to 1 s
+			// early. The other 0.5 s is for clock skew with the cluster.
+			assert.InDelta(t, 3, ttlExpireTime.Sub(now).Seconds(), 1.5)
 
 			// Data should be deleted within 10s, since TTL is 3s
 			assert.Eventually(t, func() bool {
@@ -324,7 +326,9 @@ func TestActorState(t *testing.T) {
 			require.NotEmpty(t, ttlExpireTimeStr)
 			ttlExpireTime, err := time.Parse(time.RFC3339, ttlExpireTimeStr)
 			require.NoError(t, err)
-			assert.InDelta(t, 3, ttlExpireTime.Sub(now).Seconds(), 1)
+			// ttlExpireTime has no fraction of a second, so it can be up to 1 s
+			// early. The other 0.5 s is for clock skew with the cluster.
+			assert.InDelta(t, 3, ttlExpireTime.Sub(now).Seconds(), 1.5)
 
 			assert.Eventually(t, func() bool {
 				b, err := json.Marshal(&runtimev1.GetActorStateRequest{
