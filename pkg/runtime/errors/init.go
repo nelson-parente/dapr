@@ -43,6 +43,11 @@ func (e *InitError) Unwrap() error {
 	return e.err
 }
 
+// Kind returns the kind of the init error.
+func (e *InitError) Kind() InitErrorKind {
+	return e.kind
+}
+
 // NewInit returns an InitError wrapping an existing context error.
 func NewInit(kind InitErrorKind, entity string, err error) *InitError {
 	return &InitError{

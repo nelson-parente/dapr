@@ -15,6 +15,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ import (
 	"github.com/dapr/dapr/pkg/runtime/hotreload/loader"
 	"github.com/dapr/dapr/pkg/runtime/meta"
 	"github.com/dapr/dapr/pkg/runtime/processor"
+	"github.com/dapr/dapr/pkg/runtime/processor/loops"
 	"github.com/dapr/dapr/pkg/runtime/processor/state"
 )
 
@@ -173,13 +175,15 @@ func (c *components) update(ctx context.Context, comp compapi.Component) error {
 			// for a previously skipped component.
 			return c.replaySkippedActorStore(ctx)
 		}
+		// The processor has not recorded these errors as fatal: the init is
+		// still retrying, or a newer event for the component replaced it.
+		if errors.Is(err, loops.ErrInitRetrying) || errors.Is(err, loops.ErrInitSuperseded) {
+			log.Errorf("Actor state store %s is not initialized: %s", comp.Name, err)
+			return nil
+		}
 		err = fmt.Errorf("process component %s error: %s", comp.Name, err)
 		if comp.Spec.IgnoreErrors {
 			log.Errorf("Ignoring error processing component: %s", err)
-			return nil
-		}
-		if c.isMarkedActorStateStore(comp, resolve) {
-			log.Errorf("Error initializing actor state store %s, init keeps retrying in the background: %s", comp.Name, err)
 			return nil
 		}
 		log.Warnf("Error processing component, daprd will exit gracefully: %s", err)

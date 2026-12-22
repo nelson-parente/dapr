@@ -14,9 +14,20 @@ limitations under the License.
 package loops
 
 import (
+	"errors"
 	"time"
 
 	compapi "github.com/dapr/dapr/pkg/apis/components/v1alpha1"
+)
+
+var (
+	// ErrInitRetrying signals that the first init attempt of a component failed
+	// and that the init keeps retrying in the background. It is not fatal.
+	ErrInitRetrying = errors.New("init failed and keeps retrying in the background")
+
+	// ErrInitSuperseded signals that an init was abandoned because a newer
+	// event for the same component arrived. It is not fatal.
+	ErrInitSuperseded = errors.New("superseded by a newer component configuration during init")
 )
 
 // Init asks the named instance to initialise a component. Result receives one
@@ -34,7 +45,8 @@ type Init struct {
 	Internal  bool
 	Timeout   time.Duration
 	// EarlyResult delivers the first init attempt's outcome to Result even
-	// when the init keeps retrying in the background.
+	// when the init keeps retrying in the background. That outcome then wraps
+	// ErrInitRetrying.
 	EarlyResult bool
 }
 

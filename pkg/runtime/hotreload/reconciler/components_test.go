@@ -29,6 +29,7 @@ import (
 
 	contribpubsub "github.com/dapr/components-contrib/pubsub"
 	"github.com/dapr/components-contrib/secretstores"
+	contribstate "github.com/dapr/components-contrib/state"
 	inmemory "github.com/dapr/components-contrib/state/in-memory"
 	actorsfake "github.com/dapr/dapr/pkg/actors/fake"
 	commonapi "github.com/dapr/dapr/pkg/apis/common"
@@ -182,7 +183,7 @@ func (s countingSecretStore) GetSecret(ctx context.Context, req secretstores.Get
 	return s.boolSecretStore.GetSecret(ctx, req)
 }
 
-func newComponentsActorStoreManager(t *testing.T, kicks *atomic.Int64) (*components, *processor.Processor, *compstore.ComponentStore) {
+func newComponentsActorStoreManager(t *testing.T, kicks *atomic.Int64, register ...func(*registry.Registry)) (*components, *processor.Processor, *compstore.ComponentStore) {
 	t.Helper()
 
 	cs := compstore.New()
@@ -192,6 +193,9 @@ func newComponentsActorStoreManager(t *testing.T, kicks *atomic.Int64) (*compone
 		inmemory.NewInMemoryStateStore,
 		"in-memory",
 	)
+	for _, fn := range register {
+		fn(reg)
+	}
 
 	proc := processor.New(processor.Options{
 		ID:             "id",
@@ -703,5 +707,59 @@ func Test_components_update_generationGuard(t *testing.T) {
 		assert.Equal(t, int64(4), got.GetGeneration(), "current behaviour: late update reinstalls after delete")
 		mockPubSub.AssertNumberOfCalls(t, "Init", 2)
 		mockPubSub.AssertNumberOfCalls(t, "Close", 1)
+	})
+}
+
+// flakyStore is a state store whose Init fails until up is set.
+type flakyStore struct {
+	contribstate.Store
+	up *atomic.Bool
+}
+
+func (f flakyStore) Init(ctx context.Context, md contribstate.Metadata) error {
+	if !f.up.Load() {
+		return errors.New("connection refused")
+	}
+	return f.Store.Init(ctx, md)
+}
+
+// Test_components_update_actorStateStoreInitFailure verifies which init
+// failures of the actor state store exit daprd: update returns an error only
+// for a failure which the processor does not retry.
+func Test_components_update_actorStateStoreInitFailure(t *testing.T) {
+	t.Run("a transient failure is not returned, and the store is installed later", func(t *testing.T) {
+		var (
+			kicks atomic.Int64
+			up    atomic.Bool
+		)
+		m, proc, cs := newComponentsActorStoreManager(t, &kicks, func(reg *registry.Registry) {
+			reg.StateStores().RegisterComponent(func(l logger.Logger) contribstate.Store {
+				return flakyStore{Store: inmemory.NewInMemoryStateStore(l), up: &up}
+			}, "flaky")
+		})
+		ctx := runProc(t, proc)
+
+		comp := actorStoreComp("mystore", true, 1)
+		comp.Spec.Type = "state.flaky"
+		require.NoError(t, m.update(ctx, comp))
+		_, ok := cs.GetComponent("mystore")
+		require.False(t, ok)
+
+		up.Store(true)
+		assert.EventuallyWithT(t, func(c *assert.CollectT) {
+			_, name, ok := cs.GetStateStoreActor()
+			assert.True(c, ok)
+			assert.Equal(c, "mystore", name)
+		}, 10*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("a component type which is not registered is returned", func(t *testing.T) {
+		var kicks atomic.Int64
+		m, proc, _ := newComponentsActorStoreManager(t, &kicks)
+		ctx := runProc(t, proc)
+
+		comp := actorStoreComp("mystore", true, 1)
+		comp.Spec.Type = "state.doesNotExist"
+		require.ErrorContains(t, m.update(ctx, comp), "couldn't find state store")
 	})
 }

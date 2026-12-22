@@ -29,7 +29,6 @@ import (
 	"github.com/dapr/dapr/pkg/runtime/processor/loops"
 	procstate "github.com/dapr/dapr/pkg/runtime/processor/state"
 	"github.com/dapr/kit/events/loop"
-	kitstrings "github.com/dapr/kit/strings"
 )
 
 // DefaultComponentInitTimeout is the init deadline applied to a component
@@ -182,17 +181,18 @@ func (r *Root) handleInit(ctx context.Context, ev *loops.Init) {
 		if superseded != nil {
 			defer r.unregisterInitRetry(comp.Name, superseded)
 		}
-		if innerErr != nil && superseded != nil {
+		if innerErr != nil && superseded != nil && !isPermanentInitError(innerErr) {
 			select {
 			case <-superseded:
-				innerErr = fmt.Errorf("superseded by a newer component configuration during init retry: %w", innerErr)
+				innerErr = fmt.Errorf("%w: %w", loops.ErrInitSuperseded, innerErr)
 				abandoned = true
 			default:
 				// An EarlyResult caller (the hot reload reconciler) must not
 				// stay blocked behind the retry loop: hand it the first
 				// attempt's error before retrying.
 				if ev.EarlyResult {
-					sendResult(ev.Result, rterrors.NewInit(rterrors.InitComponentFailure, comp.LogName(), innerErr))
+					sendResult(ev.Result, rterrors.NewInit(rterrors.InitComponentFailure, comp.LogName(),
+						fmt.Errorf("%w: %w", loops.ErrInitRetrying, innerErr)))
 					ev.Result = nil
 				}
 				innerErr, abandoned = r.retryInit(catLoop, comp, timeout, innerErr, superseded)
@@ -201,7 +201,7 @@ func (r *Root) handleInit(ctx context.Context, ev *loops.Init) {
 		// A success which raced a newer spec or a delete has committed a stale
 		// component: roll it back so the newer event converges.
 		if innerErr == nil && superseded != nil && r.rollbackStaleInit(catLoop, comp, superseded) {
-			innerErr = errSupersededInit
+			innerErr = loops.ErrInitSuperseded
 			abandoned = true
 		}
 		if innerErr != nil {
@@ -248,12 +248,24 @@ func shouldRetryInit(comp compapi.Component) bool {
 	if comp.Spec.IgnoreErrors || !strings.HasPrefix(comp.Spec.Type, "state.") {
 		return false
 	}
+	props := make(map[string]string, len(comp.Spec.Metadata))
 	for _, m := range comp.Spec.Metadata {
-		if strings.EqualFold(m.Name, procstate.PropertyKeyActorStateStore) {
-			return kitstrings.IsTruthy(m.Value.String())
-		}
+		props[m.Name] = m.Value.String()
 	}
-	return false
+	return procstate.IsActorStateStore(props)
+}
+
+// isPermanentInitError reports whether the first init attempt failed for a
+// reason which a retry cannot fix: the component cannot be created (for
+// example, its type is not registered), or another component is the actor state
+// store. Such an error stays fatal, because retrying it would block startup
+// forever.
+func isPermanentInitError(err error) bool {
+	if errors.Is(err, compstore.ErrDuplicateActorStateStore) {
+		return true
+	}
+	var initErr *rterrors.InitError
+	return errors.As(err, &initErr) && initErr.Kind() == rterrors.CreateComponentFailure
 }
 
 // retryInit re-attempts a failed component init with jittered backoff until
@@ -276,7 +288,7 @@ func (r *Root) retryInit(catLoop loop.Interface[loops.EventCategory], comp compa
 			return err, true
 		case <-superseded:
 			log.Infof("Stopping init retry of %s: configuration superseded", comp.LogName())
-			return fmt.Errorf("superseded by a newer component configuration during init retry: %w", err), true
+			return fmt.Errorf("%w: %w", loops.ErrInitSuperseded, err), true
 		case <-timer.C:
 		}
 
@@ -310,8 +322,6 @@ func (r *Root) retryInit(catLoop loop.Interface[loops.EventCategory], comp compa
 		}
 	}
 }
-
-var errSupersededInit = errors.New("superseded by a newer component configuration during init")
 
 // rollbackStaleInit closes the just-committed component if it was deleted or
 // superseded by a DIFFERENT spec while the successful init attempt was in

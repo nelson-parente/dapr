@@ -31,6 +31,7 @@ import (
 	commonapi "github.com/dapr/dapr/pkg/apis/common"
 	componentsapi "github.com/dapr/dapr/pkg/apis/components/v1alpha1"
 	rtmock "github.com/dapr/dapr/pkg/runtime/mock"
+	"github.com/dapr/dapr/pkg/runtime/processor/loops"
 	daprt "github.com/dapr/dapr/pkg/testing"
 	"github.com/dapr/kit/logger"
 )
@@ -517,4 +518,95 @@ func TestProcessorActorStateStoreInitRetrySuperseded(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for the processor to stop")
 	}
+}
+
+// TestProcessorActorStateStoreInitPermanentFailure asserts that an init error
+// which no retry can fix stays fatal, also for a component marked as the actor
+// state store. Retrying it would block startup forever.
+func TestProcessorActorStateStoreInitPermanentFailure(t *testing.T) {
+	unknownType := actorStateStoreComp("mystore")
+	unknownType.Spec.Type = "state.doesNotExist"
+
+	tests := map[string]struct {
+		installed []componentsapi.Component
+		comp      componentsapi.Component
+		expErr    string
+	}{
+		"a second actor state store": {
+			installed: []componentsapi.Component{actorStateStoreComp("first")},
+			comp:      actorStateStoreComp("second"),
+			expErr:    "detected duplicate actor state store: first and second",
+		},
+		"a component type which is not registered": {
+			comp:   unknownType,
+			expErr: "couldn't find state store",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			proc, reg := newTestProc(func(o *Options) { o.ActorsEnabled = true })
+
+			mockStore := new(daprt.MockStateStore)
+			reg.StateStores().RegisterComponent(
+				func(logger.Logger) contribstate.Store { return mockStore },
+				"mockState",
+			)
+			mockStore.On("Init", mock.Anything).Return(nil)
+			mockStore.On("Close").Maybe().Return(nil)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			errCh := make(chan error, 1)
+			go func() { errCh <- proc.Process(ctx) }()
+
+			for _, comp := range tc.installed {
+				require.NoError(t, <-proc.AddPendingComponent(ctx, comp))
+			}
+
+			select {
+			case err := <-proc.AddPendingComponent(ctx, tc.comp):
+				require.ErrorContains(t, err, tc.expErr)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the init error must be returned, not retried")
+			}
+
+			cancel()
+			select {
+			case err := <-errCh:
+				require.ErrorContains(t, err, tc.expErr)
+			case <-time.After(10 * time.Second):
+				t.Fatal("timed out waiting for the processor to stop")
+			}
+		})
+	}
+}
+
+// TestProcessorActorStateStoreInitEarlyResult asserts that a caller which asks
+// for an early result gets the first failure as ErrInitRetrying, while the
+// init goes on in the background and installs the component.
+func TestProcessorActorStateStoreInitEarlyResult(t *testing.T) {
+	proc, reg := newTestProc()
+	startProc(t, proc)
+
+	mockStore := new(daprt.MockStateStore)
+	reg.StateStores().RegisterComponent(
+		func(logger.Logger) contribstate.Store { return mockStore },
+		"mockState",
+	)
+	mockStore.On("Init", mock.Anything).Return(errors.New("connection refused")).Once()
+	mockStore.On("Init", mock.Anything).Return(nil)
+
+	select {
+	case err := <-proc.AddPendingComponentEarlyResult(t.Context(), actorStateStoreComp("mystore")):
+		require.ErrorIs(t, err, loops.ErrInitRetrying)
+		require.ErrorContains(t, err, "connection refused")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first failure must be returned while the init retries")
+	}
+
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		_, ok := proc.compStore.GetComponent("mystore")
+		assert.True(c, ok, "the retry must install the component")
+	}, 10*time.Second, 10*time.Millisecond)
 }

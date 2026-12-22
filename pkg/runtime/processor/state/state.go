@@ -15,6 +15,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -150,7 +151,9 @@ func (s *state) Init(ctx context.Context, comp compapi.Component) error {
 	if s.actorsEnabled && IsActorStateStore(props) {
 		if err = s.compStore.AddStateStoreActor(comp.Name, store); err != nil {
 			diag.DefaultMonitoring.ComponentInitFailed(comp.Spec.Type, "init", comp.Name)
-			return rterrors.NewInit(rterrors.InitComponentFailure, fName, err)
+			// Nothing else refers to the store, and a retried init creates a
+			// new one, so close it to release its connections.
+			return rterrors.NewInit(rterrors.InitComponentFailure, fName, errors.Join(err, store.Close()))
 		}
 		log.Info("Using '" + comp.Name + "' as actor state store")
 	} else {

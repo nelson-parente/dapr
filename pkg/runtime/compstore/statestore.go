@@ -14,11 +14,16 @@ limitations under the License.
 package compstore
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 
 	"github.com/dapr/components-contrib/state"
 )
+
+// ErrDuplicateActorStateStore signals that another component is already the
+// actor state store.
+var ErrDuplicateActorStateStore = errors.New("detected duplicate actor state store")
 
 func (c *ComponentStore) AddStateStore(name string, store state.Store) {
 	c.lock.Lock()
@@ -33,7 +38,7 @@ func (c *ComponentStore) AddStateStoreActor(name string, store state.Store) erro
 	defer c.lock.Unlock()
 
 	if c.actorStateStore.store != nil && c.actorStateStore.name != name {
-		return fmt.Errorf("detected duplicate actor state store: %s and %s", c.actorStateStore.name, name)
+		return fmt.Errorf("%w: %s and %s", ErrDuplicateActorStateStore, c.actorStateStore.name, name)
 	}
 
 	c.states[name] = store
