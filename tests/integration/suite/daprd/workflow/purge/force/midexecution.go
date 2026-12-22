@@ -98,7 +98,15 @@ func (m *midexecution) Run(t *testing.T, ctx context.Context) {
 		require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tableName+" WHERE key LIKE ?", "%||"+wfType+"||%").Scan(&n))
 		return n
 	}
-	assert.Zero(t, wfRows())
-	assert.Never(t, func() bool { return wfRows() != 0 }, time.Second*2, time.Millisecond*50,
-		"the released activity must not resurrect the purged workflow's rows")
+	// Check from this goroutine, not with assert.Never: Never returns at its
+	// deadline without waiting for a check it has started. That check then
+	// fails when the test's context is cancelled, and a failure reported after
+	// the test has completed panics the whole test binary.
+	deadline := time.Now().Add(time.Second * 2)
+	for time.Now().Before(deadline) {
+		if !assert.Zero(t, wfRows(), "the released activity must not resurrect the purged workflow's rows") {
+			return
+		}
+		time.Sleep(time.Millisecond * 50)
+	}
 }
