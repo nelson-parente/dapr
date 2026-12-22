@@ -88,6 +88,13 @@ func NameResolutionSpec(t *testing.T) *configapi.NameResolutionSpec {
 		// concurrent invocations queue lookups on the database. 4s is the
 		// most the default 5s updateInterval allows.
 		"timeout": "4s",
+		// The daprds of a test start together, and the first one creates the
+		// tables in an exclusive transaction. On a stalling macOS runner that
+		// took 1.4s, longer than the 800ms default, and the other daprd failed
+		// with SQLITE_BUSY. Keep twice this value below daprd's 5s graceful
+		// shutdown period: closing the resolver can wait for the lock twice,
+		// for a running renewal and then for the deregistration.
+		"busyTimeout": "2s",
 	})
 	require.NoError(t, err)
 
