@@ -21,8 +21,6 @@ service:
   type: ClusterIP
   annotations: {}
 
-nameOverride: ""
-fullnameOverride: ""
 webhookFailurePolicy: Ignore
 sidecarImagePullPolicy: IfNotPresent
 runAsNonRoot: true

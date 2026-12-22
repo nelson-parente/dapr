@@ -20,7 +20,6 @@ service:
   annotations: {}
 
 ports:
-  protocol: TCP
   etcdGRPCClientPort: 2379
   etcdGRPCPeerPort: 2380
 

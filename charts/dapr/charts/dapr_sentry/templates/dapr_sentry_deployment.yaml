@@ -239,9 +239,7 @@ spec:
 {{- if .Values.oidc.tls.keyFile }}
         - "--oidc-server-tls-key-file={{ .Values.oidc.tls.keyFile }}"
 {{- end }}
-{{- if .Values.oidc.tls.enabled }}
         - "--oidc-server-tls-enabled={{ .Values.oidc.tls.enabled }}"
-{{- end }}
 {{- end }}
 {{- with .Values.extraArgs }}
 {{- toYaml . | nindent 8 }}

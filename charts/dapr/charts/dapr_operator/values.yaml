@@ -29,7 +29,6 @@ serviceReconciler:
   enabled: true
 
 ports:
-  protocol: TCP
   port: 443
   targetPort: 6500
 

@@ -18,7 +18,6 @@ service:
   annotations: {}
 
 ports:
-  protocol: TCP
   port: 443
   targetPort: 50001
 
@@ -28,7 +27,6 @@ tls:
     keyPEM: ""
   root:
     certPEM: ""
-  trustDomain: cluster.local
   # Algorithm of the root and issuer keys Sentry generates when no CA exists
   # yet: ed25519, ecdsa-p256, ecdsa-p384, rsa-2048, rsa-3072, rsa-4096,
   # mldsa65 or mldsa87.

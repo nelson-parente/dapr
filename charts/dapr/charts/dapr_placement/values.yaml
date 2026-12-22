@@ -16,7 +16,6 @@ service:
   annotations: {}
 
 ports:
-  protocol: TCP
   apiPort: 50005
   raftRPCPort: 8201
 
