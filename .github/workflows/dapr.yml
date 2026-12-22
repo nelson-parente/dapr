@@ -412,12 +412,21 @@ jobs:
           if [[ "$branch" =~ ^(release-|v)([0-9]+)\.([0-9]+) ]]; then
             prefix="v${BASH_REMATCH[2]}.$((BASH_REMATCH[3] - 1))."
           fi
+          # A tag exists before its release has binaries, so take the newest tag
+          # that has the daprd archive.
           tag=""
           for i in 1 2 3 4 5; do
-            tag="$(git ls-remote --tags --refs origin "refs/tags/${prefix}*" \
+            candidates="$(git ls-remote --tags --refs origin "refs/tags/${prefix}*" \
               | awk -F/ '{print $NF}' \
               | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-              | sort -V | tail -n1)" && [ -n "$tag" ] && break
+              | sort -V | tail -n5 | sort -rV)" || candidates=""
+            for candidate in $candidates; do
+              if curl -sfIL --retry 3 -o /dev/null "https://github.com/dapr/dapr/releases/download/${candidate}/daprd_linux_amd64.tar.gz"; then
+                tag="$candidate"
+                break 2
+              fi
+              echo "$candidate has no daprd archive, trying the previous release..." >&2
+            done
             echo "Attempt $i: could not resolve the Dapr release to upgrade from, retrying..." >&2
             sleep $((i * 5))
           done
