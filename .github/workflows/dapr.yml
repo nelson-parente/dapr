@@ -221,6 +221,9 @@ jobs:
 
   integration-tests:
     name: Integration tests
+    # Not on a release tag: create-release.sh tags only a commit with a green
+    # build on its branch, and that build ran these tests.
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: "${{ matrix.os }}"
     permissions:
       contents: read
@@ -305,6 +308,7 @@ jobs:
             ${{ env.TEST_OUTPUT_FILE_PREFIX }}_integration.xml
   integration-tests-workflow-modes:
     name: "Integration tests (workflow${{ matrix.clustered && ' clustered' || '' }}${{ matrix.fastpath && ' fastpath' || '' }}${{ matrix.signing && ' signing' || '' }}${{ matrix.scheduler_placement && ' scheduler-placement' || '' }}${{ matrix.staged && ' staged' || '' }} mode)"
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -378,6 +382,7 @@ jobs:
   # starts a workflow on one and finishes it on the other, in both directions.
   integration-tests-workflow-upgrade:
     name: "Integration tests (workflow in-flight upgrade)"
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -456,6 +461,7 @@ jobs:
   # leg rather than another axis.
   integration-tests-scheduler-placement:
     name: "Integration tests (scheduler-placement, extended focus)"
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

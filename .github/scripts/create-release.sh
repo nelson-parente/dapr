@@ -49,6 +49,15 @@ if [ `git rev-parse --verify $RELEASE_TAG 2>/dev/null` ]; then
   exit 2
 fi
 
+# The build of a tag runs no integration tests, so the build of this commit on the
+# branch must be green.
+COMMIT=`git rev-parse HEAD`
+BUILD=`gh run list --repo "$GITHUB_REPOSITORY" --workflow dapr.yml --event push --branch "$RELEASE_BRANCH" --commit "$COMMIT" --limit 1 --json status,conclusion --jq '.[0] | .conclusion // .status // "missing" | if . == "" then "not completed" else . end'`
+if [ "$BUILD" != "success" ]; then
+  echo "The dapr build of $COMMIT on $RELEASE_BRANCH is not green: $BUILD. Wait for it or fix it, then run this workflow again."
+  exit 3
+fi
+
 echo "Tagging $RELEASE_TAG ..."
 git tag $RELEASE_TAG
 echo "$RELEASE_TAG is tagged."
