@@ -11,7 +11,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package selfhosted
+package actorstate
 
 import (
 	"context"
@@ -36,18 +36,18 @@ import (
 )
 
 func init() {
-	suite.Register(new(actorstatefalsy))
+	suite.Register(new(falsy))
 }
 
-// actorstatefalsy ensures that a state store whose actorStateStore metadata
+// falsy ensures that a state store whose actorStateStore metadata
 // value is false is hot reloaded as a plain state store while an actor state
 // store is loaded, instead of being skipped as a second actor state store.
-type actorstatefalsy struct {
+type falsy struct {
 	daprd  *daprd.Daprd
 	resDir string
 }
 
-func (a *actorstatefalsy) Setup(t *testing.T) []framework.Option {
+func (a *falsy) Setup(t *testing.T) []framework.Option {
 	place := placement.New(t)
 
 	a.resDir = t.TempDir()
@@ -63,7 +63,7 @@ func (a *actorstatefalsy) Setup(t *testing.T) []framework.Option {
 	}
 }
 
-func (a *actorstatefalsy) Run(t *testing.T, ctx context.Context) {
+func (a *falsy) Run(t *testing.T, ctx context.Context) {
 	a.daprd.WaitUntilRunning(t, ctx)
 
 	require.NoError(t, os.WriteFile(filepath.Join(a.resDir, "plainstore.yaml"), []byte(`

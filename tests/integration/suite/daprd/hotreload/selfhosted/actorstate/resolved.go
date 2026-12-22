@@ -11,7 +11,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package selfhosted
+package actorstate
 
 import (
 	"context"
@@ -33,22 +33,22 @@ import (
 )
 
 func init() {
-	suite.Register(new(actorstateresolved))
+	suite.Register(new(resolved))
 }
 
-// actorstateresolved ensures that, while an actor state store is loaded, hot
+// resolved ensures that, while an actor state store is loaded, hot
 // reload decides whether another state store is marked as the actor state
 // store the same way the state processor does: on the resolved metadata, with
 // the last of duplicate entries winning. A store that the processor would mark
 // is skipped rather than failing its init and exiting daprd, and a store whose
 // environment variable resolves to false is installed.
-type actorstateresolved struct {
+type resolved struct {
 	daprd   *daprd.Daprd
 	logline *logline.LogLine
 	resDir  string
 }
 
-func (a *actorstateresolved) Setup(t *testing.T) []framework.Option {
+func (a *resolved) Setup(t *testing.T) []framework.Option {
 	place := placement.New(t)
 
 	a.logline = logline.New(t,
@@ -74,7 +74,7 @@ func (a *actorstateresolved) Setup(t *testing.T) []framework.Option {
 	}
 }
 
-func (a *actorstateresolved) Run(t *testing.T, ctx context.Context) {
+func (a *resolved) Run(t *testing.T, ctx context.Context) {
 	a.daprd.WaitUntilRunning(t, ctx)
 
 	require.NoError(t, os.WriteFile(filepath.Join(a.resDir, "dupstore.yaml"), []byte(`
