@@ -528,6 +528,7 @@ func TestGetWorkflowRuntimeStatus(t *testing.T) {
 		"completed": {protos.OrchestrationStatus_ORCHESTRATION_STATUS_COMPLETED, "COMPLETED"},
 		"failed":    {protos.OrchestrationStatus_ORCHESTRATION_STATUS_FAILED, "FAILED"},
 		"suspended": {protos.OrchestrationStatus_ORCHESTRATION_STATUS_SUSPENDED, "SUSPENDED"},
+		"stalled":   {protos.OrchestrationStatus_ORCHESTRATION_STATUS_STALLED, "STALLED"},
 		"unknown":   {protos.OrchestrationStatus(99), "UNKNOWN"},
 	}
 
@@ -541,6 +542,15 @@ func TestGetWorkflowRuntimeStatus(t *testing.T) {
 			assert.Equal(t, fakeInstanceID, res.GetInstanceId())
 			assert.NotNil(t, res.GetProperties())
 		})
+	}
+}
+
+// TestStatusMapIsComplete verifies that every status the workflow engine
+// defines has a name in the workflow API, so a new one is not reported as
+// UNKNOWN.
+func TestStatusMapIsComplete(t *testing.T) {
+	for status, name := range protos.OrchestrationStatus_name {
+		assert.NotEqual(t, "UNKNOWN", getStatusString(status), "no workflow API status for %s", name)
 	}
 }
 

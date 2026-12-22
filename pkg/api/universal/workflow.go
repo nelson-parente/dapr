@@ -48,6 +48,7 @@ var statusMap = map[int32]string{
 	5: "TERMINATED",
 	6: "PENDING",
 	7: "SUSPENDED",
+	8: "STALLED",
 }
 
 func getStatusString(status int32) string {
