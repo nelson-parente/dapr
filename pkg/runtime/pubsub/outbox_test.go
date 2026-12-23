@@ -1289,6 +1289,55 @@ func (o *outboxStateMock) Get(ctx context.Context, req *state.GetRequest) (*stat
 	return nil, nil
 }
 
+func TestPublishInternalMultipleProjections(t *testing.T) {
+	var published []any
+	o := newTestOutbox(func(ctx context.Context, pr *contribPubsub.PublishRequest) error {
+		var cloudEvent map[string]any
+		require.NoError(t, json.Unmarshal(pr.Data, &cloudEvent))
+		published = append(published, cloudEvent["data"])
+		return nil
+	}).(*outboxImpl)
+	o.AddOrUpdateOutbox(v1alpha1.Component{
+		ObjectMeta: metav1.ObjectMeta{Name: "test"},
+		Spec: v1alpha1.ComponentSpec{
+			Metadata: []common.NameValuePair{
+				{Name: outboxPublishPubsubKey, Value: common.DynamicValue{JSON: v1.JSON{Raw: []byte("a")}}},
+				{Name: outboxPublishTopicKey, Value: common.DynamicValue{JSON: v1.JSON{Raw: []byte("1")}}},
+			},
+		},
+	})
+
+	projection := map[string]string{"outbox.projection": "true"}
+
+	var ops []state.TransactionalStateOperation
+	require.NotPanics(t, func() {
+		var err error
+		ops, err = o.PublishInternal(t.Context(), "test", []state.TransactionalStateOperation{
+			state.SetRequest{Key: "key1", Value: "value1"},
+			state.SetRequest{Key: "key1", Value: "projection1", Metadata: projection},
+			state.SetRequest{Key: "key2", Value: "value2"},
+			state.SetRequest{Key: "key2", Value: "projection2", Metadata: projection},
+		}, "testapp", "", "")
+		require.NoError(t, err)
+	})
+
+	assert.Equal(t, []any{"projection1", "projection2"}, published)
+
+	// Two saved values and two outbox markers. No projection is saved.
+	require.Len(t, ops, 4)
+	for i, want := range []string{"key1:value1", "key2:value2"} {
+		sr, ok := ops[i].(state.SetRequest)
+		require.True(t, ok)
+		assert.Equal(t, want, sr.Key+":"+sr.Value.(string))
+		assert.NotContains(t, sr.Metadata, "outbox.projection")
+	}
+	for _, op := range ops[2:] {
+		sr, ok := op.(state.SetRequest)
+		require.True(t, ok)
+		assert.True(t, isOutboxStateKey(sr.Key))
+	}
+}
+
 func TestOutboxTopic(t *testing.T) {
 	t.Run("not namespaced", func(t *testing.T) {
 		o := newTestOutbox(nil).(*outboxImpl)

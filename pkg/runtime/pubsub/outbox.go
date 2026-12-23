@@ -169,19 +169,21 @@ func (o *outboxImpl) PublishInternal(ctx context.Context, stateStore string, ope
 
 	projections := map[string]state.SetRequest{}
 
-	for i, op := range operations {
-		sr, ok := op.(state.SetRequest)
-
-		if ok {
-			for k, v := range sr.Metadata {
-				if k == "outbox.projection" && kitstrings.IsTruthy(v) {
-					projections[sr.Key] = sr
-
-					operations = append(operations[:i], operations[i+1:]...)
-				}
+	// Build a new slice. Deleting from the slice that the loop iterates over
+	// shifts the indexes and skips or panics with two or more projections.
+	filtered := make([]state.TransactionalStateOperation, 0, len(operations))
+	for _, op := range operations {
+		if sr, ok := op.(state.SetRequest); ok {
+			if v, ok := sr.Metadata["outbox.projection"]; ok && kitstrings.IsTruthy(v) {
+				projections[sr.Key] = sr
+				continue
 			}
 		}
+
+		filtered = append(filtered, op)
 	}
+
+	operations = filtered
 
 	for _, op := range operations {
 		sr, ok := op.(state.SetRequest)
