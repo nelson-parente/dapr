@@ -111,6 +111,23 @@ async function releaseFailure({ github, context, core }) {
     await post({ core, lines: releaseFailureLines(run, jobs) })
 }
 
+// The API keeps the runs of a workflow after its file or its schedule is deleted.
+async function hasSchedule({ github, owner, repo, workflow }) {
+    try {
+        const { data } = await github.rest.repos.getContent({
+            owner,
+            repo,
+            path: workflow.path,
+        })
+        return /^\s+schedule:/m.test(
+            Buffer.from(data.content, 'base64').toString()
+        )
+    } catch (e) {
+        if (e.status === 404) return false
+        throw e
+    }
+}
+
 // Returns the state of one workflow, or null if it has no schedule.
 async function scheduledState({ github, owner, repo, workflow, branch, now }) {
     let runs = []
@@ -134,29 +151,29 @@ async function scheduledState({ github, owner, repo, workflow, branch, now }) {
         )
         if (runs.length > 0 || data.workflow_runs.length < 100) break
     }
-    if (runs.length === 0) return null
-
+    const file = { github, owner, repo, workflow }
     const name = `${repo}: ${workflow.name}`
+
+    if (runs.length === 0) {
+        // GitHub deletes old runs, so a workflow that it disabled long ago has none.
+        if (workflow.state !== 'disabled_inactivity') return null
+        if (!(await hasSchedule(file))) return null
+        return { name, url: workflow.html_url, stopped: true }
+    }
+
     const [latest] = runs
     const days = Math.floor((now - Date.parse(latest.created_at)) / DAY)
     const url = latest.html_url
 
     if (workflow.state !== 'active' || days > STOPPED_AFTER_DAYS) {
-        // The API keeps a workflow after its file is deleted. A maintainer who
-        // disables a workflow does so on purpose.
+        // A maintainer who disables a workflow does so on purpose.
         if (workflow.state === 'disabled_manually') return null
-        try {
-            await github.rest.repos.getContent({
-                owner,
-                repo,
-                path: workflow.path,
-            })
-        } catch (e) {
-            if (e.status === 404) return null
-            throw e
-        }
-        return { name, url, stopped: true, days }
+        return (await hasSchedule(file))
+            ? { name, url, stopped: true, days }
+            : null
     }
+
+    if (isRed(latest.conclusion) && !(await hasSchedule(file))) return null
 
     const green = runs.findIndex((r) => !isRed(r.conclusion))
     const streak = green === -1 ? runs.length : green
@@ -191,7 +208,9 @@ function scheduledReportLines(states, errors) {
     }
     for (const s of stopped) {
         lines.push(
-            `- ${link(s.name, s.url)}: no scheduled run for ${s.days} days`
+            s.days === undefined
+                ? `- ${link(s.name, s.url)}: disabled by GitHub, no scheduled run on record`
+                : `- ${link(s.name, s.url)}: no scheduled run for ${s.days} days`
         )
     }
     for (const e of errors) lines.push(`- ${e}`)

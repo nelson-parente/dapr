@@ -57,6 +57,8 @@ jobs:
             dapr/rust-sdk
             dapr/dapr-agents
         with:
+          # Without retries, one server error of the API loses the alert.
+          retries: 3
           script: |
             const { scheduledReport } = require('./.github/scripts/ci_alerts.js')
             await scheduledReport({ github, core })
