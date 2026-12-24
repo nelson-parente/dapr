@@ -1,0 +1,49 @@
+diff --git a/tests/e2e/service_invocation/service_invocation_test.go b/tests/e2e/service_invocation/service_invocation_test.go
+index d58fa0fc7..15065bcd0 100644
+--- a/tests/e2e/service_invocation/service_invocation_test.go
++++ b/tests/e2e/service_invocation/service_invocation_test.go
+@@ -120,13 +120,17 @@ func TestMain(m *testing.M) {
+ 			Replicas:       1,
+ 			IngressEnabled: true,
+ 			MetricsEnabled: true,
++			// service_large_data_http and service_large_data_grpc check the edges
++			// of a 4 MB limit.
++			MaxRequestSizeMB: 4,
+ 		},
+ 		{
+-			AppName:        "serviceinvocation-callee-0",
+-			DaprEnabled:    true,
+-			ImageName:      "e2e-service_invocation",
+-			Replicas:       1,
+-			MetricsEnabled: true,
++			AppName:          "serviceinvocation-callee-0",
++			DaprEnabled:      true,
++			ImageName:        "e2e-service_invocation",
++			Replicas:         1,
++			MetricsEnabled:   true,
++			MaxRequestSizeMB: 4,
+ 		},
+ 		{
+ 			AppName:        "serviceinvocation-callee-1",
+diff --git a/tests/e2e/stateapp/stateapp_test.go b/tests/e2e/stateapp/stateapp_test.go
+index 959c1d2c1..8955a069e 100644
+--- a/tests/e2e/stateapp/stateapp_test.go
++++ b/tests/e2e/stateapp/stateapp_test.go
+@@ -407,6 +407,8 @@ func TestMain(m *testing.M) {
+ 			Replicas:       1,
+ 			IngressEnabled: true,
+ 			MetricsEnabled: true,
++			// "Test data size edges" checks the edges of a 4 MB limit.
++			MaxRequestSizeMB: 4,
+ 		},
+ 	}
+ 
+@@ -418,6 +420,8 @@ func TestMain(m *testing.M) {
+ 			Replicas:       1,
+ 			IngressEnabled: true,
+ 			MetricsEnabled: true,
++			// "Test data size edges" checks the edges of a 4 MB limit.
++			MaxRequestSizeMB: 4,
+ 			PluggableComponents: []apiv1.Container{
+ 				{
+ 					Name:  "redis-pluggable", // e2e-pluggable_redis
