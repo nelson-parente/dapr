@@ -47,6 +47,10 @@ const (
 	// resetRetryDelay is how long doRequest waits after a connection reset.
 	resetRetryDelay = time.Second
 
+	// dialTimeout is how long a new connection can take. Without it, a dial that
+	// gets no answer from the load balancer uses all of DefaultProbeTimeout.
+	dialTimeout = 3 * time.Second
+
 	// idleConnTimeout is how long an unused connection stays in the pool. The
 	// load balancer in front of the test apps can drop the packets of a
 	// connection that was idle while a test slept, without closing it, and the
@@ -93,6 +97,7 @@ func NewHTTPClient(allowHTTP2 bool) *http.Client {
 			MaxIdleConns:        2,
 			MaxIdleConnsPerHost: 1,
 			IdleConnTimeout:     idleConnTimeout,
+			DialContext:         (&net.Dialer{Timeout: dialTimeout}).DialContext,
 		},
 		// disable test app client auto redirect handle
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -219,13 +224,14 @@ func HTTPGetRawWithHeaders(url string, header http.Header) (*http.Response, erro
 }
 
 // doRequest sends the request built by newReq, up to maxRequestAttempts times.
-// It sends the request again in two cases:
+// It sends the request again in three cases:
 //   - It failed on a pooled connection. The load balancer in front of the test
 //     apps resets pooled connections whose backend pod has gone away, and
 //     net/http only resends GET-like requests.
 //   - The connection was reset, new or pooled. For some seconds after a load
 //     balancer gets its address, it can reset new connections before the
 //     request reaches the app, even when an earlier request succeeded.
+//   - The dial timed out. The app did not get the request in this case.
 //
 // A reset does not prove that the app did not get the request, so the app can
 // get it twice.
@@ -242,7 +248,7 @@ func doRequest(newReq func() (*http.Request, error)) (*http.Response, error) {
 		}))
 		resp, err := httpClient.Do(req)
 		reset := isConnReset(err)
-		if err == nil || attempt == maxRequestAttempts || (!reused.Load() && !reset) {
+		if err == nil || attempt == maxRequestAttempts || (!reused.Load() && !reset && !isDialTimeout(err)) {
 			return resp, err
 		}
 		log.Printf("%s %s failed on attempt %d, sending it again: %s", req.Method, req.URL, attempt, err)
@@ -260,6 +266,12 @@ func isConnReset(err error) bool {
 	return errors.Is(err, syscall.ECONNRESET) ||
 		errors.Is(err, syscall.EPIPE) ||
 		errors.Is(err, net.ErrClosed)
+}
+
+// isDialTimeout returns true if no connection was made within dialTimeout.
+func isDialTimeout(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial" && opErr.Timeout()
 }
 
 func newPostRequest(url string, contentType string, data []byte) func() (*http.Request, error) {

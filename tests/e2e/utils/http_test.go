@@ -14,10 +14,12 @@ limitations under the License.
 package utils
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,6 +117,25 @@ func TestRefusedConnectionIsNotRetried(t *testing.T) {
 	_, err = HTTPPost(addr, nil)
 	require.Error(t, err)
 	assert.Less(t, time.Since(start), resetRetryDelay)
+}
+
+func TestDialTimeoutIsRetried(t *testing.T) {
+	url, l := startServer(t, 0)
+
+	transport := httpClient.Transport.(*http.Transport)
+	dial := transport.DialContext
+	var dials atomic.Int32
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if dials.Add(1) == 1 {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: os.ErrDeadlineExceeded}
+		}
+		return dial(ctx, network, addr)
+	}
+
+	_, err := HTTPPost(url, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), dials.Load())
+	assert.Equal(t, int32(1), l.accepted.Load(), "the server must get the request once")
 }
 
 func TestIdleConnectionIsNotReused(t *testing.T) {
